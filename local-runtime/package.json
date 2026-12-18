@@ -1,0 +1,46 @@
+{
+    "name": "n2-qln",
+    "version": "4.1.3",
+    "description": "Query Layer Network — Semantic tool dispatcher for MCP. Route 1000 tools through 1 router.",
+    "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "!dist/**/*.map"
+    ],
+    "bin": {
+        "n2-qln": "./dist/index.js"
+    },
+    "scripts": {
+        "build": "tsc",
+        "start": "node dist/index.js",
+        "dev": "tsc --watch",
+        "test": "node test/test-provider-loader.js"
+    },
+    "dependencies": {
+        "@modelcontextprotocol/sdk": "^1.25.2",
+        "sql.js": "^1.12.0",
+        "zod": "~3.24.1"
+    },
+    "keywords": [
+        "mcp",
+        "ai",
+        "tool-routing",
+        "semantic-search",
+        "llm"
+    ],
+    "author": "N2",
+    "license": "SEE LICENSE IN LICENSE",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/choihyunsus/n2-QLN.git"
+    },
+    "engines": {
+        "node": ">=18.0.0"
+    },
+    "devDependencies": {
+        "@types/node": "^25.5.0",
+        "typescript": "^6.0.2"
+    }
+}

@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NQ 三级开关控制台</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:#0f1216;color:#e6edf3}
+  header{position:sticky;top:0;background:#11161c;border-bottom:1px solid #26303c;padding:12px 16px;z-index:10}
+  h1{font-size:18px;margin:0 0 4px}
+  .sub{color:#8b98a5;font-size:12px}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+  .bar input[type=search]{flex:1;min-width:180px;background:#0b0f14;border:1px solid #26303c;color:#e6edf3;border-radius:8px;padding:8px 10px}
+  button{background:#1f6feb;color:#fff;border:0;border-radius:8px;padding:7px 12px;cursor:pointer;font-size:13px}
+  button.ghost{background:#21262d;color:#e6edf3;border:1px solid #30363d}
+  button:disabled{opacity:.5;cursor:default}
+  main{max-width:980px;margin:0 auto;padding:16px}
+  .server{border:1px solid #26303c;border-radius:12px;margin-bottom:12px;background:#161b22;overflow:hidden}
+  .server.off{opacity:.72}
+  .shead{display:flex;gap:10px;align-items:center;padding:12px 14px;cursor:pointer;user-select:none}
+  .shead:hover{background:#1a212b}
+  .caret{transition:transform .15s;color:#8b98a5}
+  .server.open .caret{transform:rotate(90deg)}
+  .sname{font-weight:700;font-size:15px}
+  .meta{color:#8b98a5;font-size:12px}
+  .badge{font-size:11px;border-radius:999px;padding:2px 8px;border:1px solid #30363d;color:#8b98a5;white-space:nowrap}
+  .badge.on{color:#3fb950;border-color:#238636}
+  .badge.off{color:#f0883e;border-color:#9e6a03}
+  .badge.dim{color:#8b98a5}
+  .spacer{flex:1}
+  .switch{position:relative;width:44px;height:24px;flex:none}
+  .switch input{opacity:0;width:0;height:0}
+  .track{position:absolute;inset:0;background:#30363d;border-radius:999px;transition:.15s}
+  .track:before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#e6edf3;border-radius:50%;transition:.15s}
+  .switch input:checked + .track{background:#238636}
+  .switch input:checked + .track:before{transform:translateX(20px)}
+  .switch input:disabled + .track{opacity:.45}
+  .sbody{display:none;border-top:1px solid #26303c;padding:8px 10px 10px}
+  .server.open .sbody{display:block}
+  .hint{color:#8b98a5;font-size:12px;padding:4px 4px 8px}
+  .tool{display:flex;gap:10px;align-items:center;padding:7px 6px;border-bottom:1px solid #1c242e}
+  .tool:last-child{border-bottom:0}
+  .tool .tn{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;word-break:break-all}
+  .tool .td{color:#8b98a5;font-size:12px}
+  .tool.closed .tn,.tool.closed .td{text-decoration:line-through;color:#6e7681}
+  .more{color:#8b98a5;font-size:12px;padding:8px 6px 2px}
+  .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#1f6feb;color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;display:none;z-index:20}
+  .toast.show{display:block}
+  .toast.err{background:#b62324}
+  dialog{background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:12px;max-width:520px;width:92%}
+  dialog::backdrop{background:rgba(0,0,0,.55)}
+  pre{background:#0b0f14;border:1px solid #26303c;border-radius:8px;padding:10px;overflow:auto;font-size:12px;max-height:40vh}
+</style>
+</head>
+<body>
+<header>
+  <h1>NQ 三级开关控制台</h1>
+  <div class="sub">一级总闸在 Hermes 的 N2-Qln 开关 · 二级管单个 MCP · 三级管 MCP 里面的单个工具。关门只翻标志、缓存不删。</div>
+  <div class="bar">
+    <input id="q" type="search" placeholder="搜 服务器 / 工具名 / 描述…（命中自动展开）">
+    <select id="onlyClosed" class="ghost" style="background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:7px">
+      <option value="0">显示全部</option>
+      <option value="1">只看已关门</option>
+      <option value="2">只看可用</option>
+    </select>
+    <button id="expandAll" class="ghost">展开全部</button>
+    <button id="collapseAll" class="ghost">收起全部</button>
+    <span id="summary" class="meta"></span>
+  </div>
+</header>
+<main id="root"></main>
+<div class="toast" id="toast"></div>
+<dialog id="detail"><h3 id="dTitle" style="margin-top:0"></h3><div id="dBody"></div><p style="text-align:right"><button class="ghost" onclick="document.getElementById('detail').close()">关闭</button></p></dialog>
+
+<script>
+const DATA = __DATA_JSON__;
+const root = document.getElementById('root');
+const q = document.getElementById('q');
+const onlyClosed = document.getElementById('onlyClosed');
+const summaryEl = document.getElementById('summary');
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function toast(msg, err){
+  toastEl.textContent = msg;
+  toastEl.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>{ toastEl.className='toast'; }, 2600);
+}
+function esc(s){ return String(s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function effOf(t){ return t.serverOpen && t.toolOpen; }
+function matchText(s, kw){ return !kw || String(s||'').toLowerCase().includes(kw); }
+
+function render(){
+  const kw = q.value.trim().toLowerCase();
+  const mode = onlyClosed.value;
+  let totalTools=0, totalOpen=0, shownServers=0;
+  root.innerHTML = '';
+  for(const srv of DATA.servers){
+    let tools = srv.tools.filter(t=>{
+      if(mode==='1' && effOf(t)) return false;
+      if(mode==='2' && !effOf(t)) return false;
+      if(kw && !(matchText(srv.name,kw)||matchText(t.name,kw)||matchText(t.description,kw))) return false;
+      return true;
+    });
+    const srvHit = kw && matchText(srv.name, kw);
+    if(kw && !srvHit && tools.length===0) continue;
+    if(mode==='1' && srv.enabled) {
+      // 服务器开着也可能有单工具关着，保留；上面已按工具过滤
+    }
+    if(mode==='2' && !srv.enabled && !srvHit && tools.length===0) continue;
+    shownServers++;
+    totalTools += srv.tools.length;
+    totalOpen += srv.tools.filter(effOf).length;
+
+    const card = document.createElement('section');
+    card.className = 'server' + (srv.enabled?'':' off') + (srvHit||kw?' open':'');
+    card.dataset.server = srv.name;
+
+    const head = document.createElement('div');
+    head.className = 'shead';
+    const openN = srv.tools.filter(effOf).length;
+    head.innerHTML =
+      '<span class="caret">▶</span>' +
+      '<span class="sname">'+esc(srv.name)+'</span>' +
+      '<span class="badge '+(srv.enabled?'on':'off')+'">'+(srv.enabled?'已连接':'已关门')+'</span>' +
+      '<span class="badge dim">'+esc(srv.transport||'')+'</span>' +
+      '<span class="meta">'+openN+'/'+srv.tools.length+' 可用 · '+esc(srv.origin||'')+'</span>' +
+      '<span class="spacer"></span>';
+    const sw = document.createElement('label');
+    sw.className = 'switch'; sw.title = '服务器总开关（二级）';
+    sw.innerHTML = '<input type="checkbox" '+(srv.enabled?'checked':'')+'><span class="track"></span>';
+    const cb = sw.querySelector('input');
+    cb.addEventListener('click', e=>e.stopPropagation());
+    cb.addEventListener('change', async ()=>{
+      cb.disabled = true;
+      try{
+        const r = await callAction(cb.checked ? 'enable' : 'disable', {name: srv.name});
+        srv.enabled = cb.checked;
+        srv.tools.forEach(t=>{ t.serverOpen = cb.checked; });
+        render(); toast((cb.checked?'已开门 ':'已关门 ')+srv.name+(r&&r.message?' — '+r.message:''));
+      }catch(err){
+        cb.checked = !cb.checked; toast(String(err && err.message || err), true);
+      }finally{ cb.disabled=false; }
+    });
+    head.appendChild(sw);
+    head.addEventListener('click', ()=>{ card.classList.toggle('open'); });
+    card.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'sbody';
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = srv.enabled ? '展开看里面的工具；行尾开关只管这一个工具（三级）。点工具名看详情。' : '服务器门关着：下面工具都不可用（缓存还在，打开服务器门即可恢复）。';
+    body.appendChild(hint);
+
+    const sliceN = 60;
+    const visible = tools.slice(0, sliceN);
+    if(tools.length===0){
+      const empty = document.createElement('div'); empty.className='hint'; empty.textContent='没有符合当前筛选的工具。';
+      body.appendChild(empty);
+    }
+    for(const t of visible){
+      const row = document.createElement('div');
+      row.className = 'tool' + (effOf(t)?'':' closed');
+      const left = document.createElement('div');
+      left.style.flex='1'; left.style.minWidth='0';
+      const detail = !t.serverOpen ? '服务器门关' : (!t.toolOpen ? '单工具门关' : '两门皆开');
+      left.innerHTML = '<div class="tn" data-tool="'+esc(t.name)+'" style="cursor:pointer" title="点击看详情">'+esc(t.name)+'</div>' +
+        '<div class="td">'+esc(t.description||'')+' · '+esc(detail)+'</div>';
+      left.querySelector('.tn').addEventListener('click', ()=>showDetail(t));
+      const tsw = document.createElement('label');
+      tsw.className='switch'; tsw.title='单工具开关（三级）';
+      tsw.innerHTML = '<input type="checkbox" '+(t.toolOpen?'checked':'')+'><span class="track"></span>';
+      const tcb = tsw.querySelector('input');
+      tcb.addEventListener('change', async ()=>{
+        tcb.disabled = true;
+        try{
+          const r = await callAction(tcb.checked ? 'tool_enable' : 'tool_disable', {tool: t.name});
+          t.toolOpen = tcb.checked;
+          render(); toast((tcb.checked?'已开单工具门 ':'已关单工具门 ')+t.name);
+        }catch(err){
+          tcb.checked = !tcb.checked; toast(String(err && err.message || err), true);
+        }finally{ tcb.disabled=false; }
+      });
+      row.appendChild(left); row.appendChild(tsw); body.appendChild(row);
+    }
+    if(tools.length > sliceN){
+      const more = document.createElement('div'); more.className='more';
+      more.textContent = '还有 '+(tools.length-sliceN)+' 个工具未显示——用顶部搜索框按工具名缩小范围。';
+      body.appendChild(more);
+    }
+    card.appendChild(body);
+    root.appendChild(card);
+  }
+  if(shownServers===0){
+    root.innerHTML = '<p class="hint">没有符合条件的服务器或工具。换个关键词试试。</p>';
+  }
+  summaryEl.textContent = '共 '+DATA.servers.length+' 个 MCP · '+totalTools+' 个工具（显示中）· '+totalOpen+' 可用';
+}
+function showDetail(t){
+  document.getElementById('dTitle').textContent = t.name;
+  document.getElementById('dBody').innerHTML =
+    '<p>服务器：'+esc(t.server)+' · '+(effOf(t)?'🟢 可用':'⚪ 已关门（'+(!t.serverOpen?'服务器门关':(!t.toolOpen?'单工具门关':''))+')')+'</p>' +
+    '<p>'+esc(t.description||'(无描述)')+'</p>' +
+    '<pre>'+esc(JSON.stringify({name:t.name, server:t.server, serverOpen:t.serverOpen, toolOpen:t.toolOpen, effectiveOpen:effOf(t)}, null, 2))+'</pre>' +
+    '<p class="meta">开/关请用行尾三级开关；整服务器开关在卡片头。关闭只是挡搜索与调用，缓存不删。</p>';
+  document.getElementById('detail').showModal();
+}
+async function callAction(action, params){
+  const res = await fetch('/api/action', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, ...params})});
+  const j = await res.json().catch(()=>({ok:false,error:'bad response'}));
+  if(!res.ok || j.ok===false) throw new Error(j.error || ('HTTP '+res.status));
+  return j;
+}
+q.addEventListener('input', render);
+onlyClosed.addEventListener('change', render);
+document.getElementById('expandAll').addEventListener('click', ()=>document.querySelectorAll('.server').forEach(c=>c.classList.add('open')));
+document.getElementById('collapseAll').addEventListener('click', ()=>document.querySelectorAll('.server').forEach(c=>c.classList.remove('open')));
+render();
+</script>
+</body>
+</html>
