@@ -79,7 +79,7 @@ class Store {
         search_text TEXT DEFAULT '',
         embedding TEXT DEFAULT '',
         usage_count INTEGER DEFAULT 0,
-        success_rate REAL DEFAULT 1.0,
+        success_rate REAL DEFAULT 0.0,
         registered_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now'))
       )
@@ -220,6 +220,11 @@ class Store {
     /** 只翻门标志（关门不删缓存）：按 source 全表更新 gate_open 并落盘。 */
     setGateBySource(source, open01) {
         this._db.run('UPDATE tools SET gate_open = ? WHERE source = ?', [open01 ? 1 : 0, source]);
+        this._persist();
+    }
+    /** Clear one embedding after its source search text changes. */
+    clearEmbedding(name) {
+        this._db.run('UPDATE tools SET embedding = NULL WHERE name = ?', [name]);
         this._persist();
     }
     /** 只翻单工具门标志（三级开关最里层）：按工具名更新 tool_open 并落盘，不动同服务器其他工具。 */

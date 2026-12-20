@@ -27,7 +27,20 @@ class Registry {
         this._cache.clear();
         const rows = this._store.loadAll();
         for (const row of rows) {
-            this._cache.set(row.name, this._rowToEntry(row));
+            const entry = this._rowToEntry(row);
+            const rebuiltSearchText = (0, schema_1.buildSearchText)(entry);
+            const searchTextChanged = entry.searchText !== rebuiltSearchText;
+            const usageCount = entry.usageCount || 0;
+            const successRateChanged = usageCount === 0 && entry.successRate !== 0;
+            entry.searchText = rebuiltSearchText;
+            if (searchTextChanged) entry.embedding = null;
+            this._cache.set(row.name, entry);
+            // Persist the schema-text migration without deleting any tool rows.
+            if (searchTextChanged || successRateChanged) {
+                if (successRateChanged) entry.successRate = 0;
+                this._store.upsert(entry);
+                if (searchTextChanged && this._store.clearEmbedding) this._store.clearEmbedding(entry.name);
+            }
         }
     }
     // ── CRUD ──
@@ -319,7 +332,7 @@ class Registry {
             boostKeywords: row.boost_keywords || '',
             embedding: _parseJson(row.embedding, null),
             usageCount: row.usage_count || 0,
-            successRate: row.success_rate ?? 1.0,
+            successRate: (row.usage_count || 0) > 0 ? (row.success_rate ?? 0) : 0,
             consecutiveFailures: row.consecutive_failures || 0,
             lastUsedAt: row.last_used_at || null,
             registeredAt: row.registered_at || '',

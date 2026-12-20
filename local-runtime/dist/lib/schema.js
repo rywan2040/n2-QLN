@@ -50,7 +50,7 @@ function createToolEntry(raw) {
         searchText: '',
         boostKeywords: raw.boostKeywords || '',
         usageCount: raw.usageCount || 0,
-        successRate: typeof raw.successRate === 'number' ? raw.successRate : 1.0,
+        successRate: typeof raw.successRate === 'number' ? raw.successRate : 0.0,
         gateOpen: typeof raw.gateOpen === 'boolean' ? raw.gateOpen : true,
         toolOpen: typeof raw.toolOpen === 'boolean' ? raw.toolOpen : true,
         consecutiveFailures: 0,
@@ -71,6 +71,16 @@ function buildSearchText(entry) {
         entry.category,
         entry.provider,
     ];
+    // Include schema parameter names and descriptions in both BM25 and embeddings.
+    const props = entry.inputSchema && typeof entry.inputSchema === 'object' &&
+        entry.inputSchema.properties && typeof entry.inputSchema.properties === 'object' &&
+        !Array.isArray(entry.inputSchema.properties) ? entry.inputSchema.properties : {};
+    for (const [paramName, paramInfo] of Object.entries(props)) {
+        const label = paramName.replace(/_/g, ' ');
+        const description = paramInfo && typeof paramInfo === 'object' && typeof paramInfo.description === 'string'
+            ? `: ${paramInfo.description}` : '';
+        parts.push(`${label}${description}`);
+    }
     // boostKeywords gets double weight — it's a curated capability phrase
     if (entry.boostKeywords) {
         parts.push(entry.boostKeywords);

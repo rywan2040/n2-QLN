@@ -25,6 +25,8 @@ class McpDiscovery {
     _timeout;
     /** Active MCP client connections (for live proxy execution) */
     _clients;
+    /** Exact discovered target -> server/tool route; never parse by delimiter. */
+    _targetMap;
     /** 托管清单状态：name -> {config, origin, enabled, status, toolCount, error} */
     _managed;
     _dataDir;
@@ -33,6 +35,7 @@ class McpDiscovery {
         this._router = router;
         this._timeout = timeout;
         this._clients = new Map();
+        this._targetMap = new Map();
         this._managed = new Map();
         this._dataDir = dataDir || path_1.join(__dirname, "..", "..", "data");
         // 启动认领：Hermes mcp_servers + servers.local.js 合并（连关着的也记下，方便控制台重新打开）
@@ -204,6 +207,18 @@ class McpDiscovery {
     getClient(serverName) {
         return this._clients.get(serverName) || null;
     }
+    /** Resolve an exact discovered target without splitting server names. */
+    resolveTarget(target) {
+        return this._targetMap.get(target) || null;
+    }
+    /** Call an exact discovered target with the same timeout as discovery. */
+    async callToolTarget(target, args) {
+        const route = this.resolveTarget(target);
+        if (!route) throw new Error('Unknown MCP tool target: ' + target);
+        const client = this.getClient(route.serverName);
+        if (!client) throw new Error('MCP server not connected: ' + route.serverName);
+        return await this._withTimeout(client.callTool({ name: route.mcpTool, arguments: args || {} }), 'Tool call timeout (' + this._timeout + 'ms)');
+    }
     /** 门是否打开（控制台状态为准；无记录视为开）。 */
     isGateOpen(serverName) {
         const m = this._managed.get(serverName);
@@ -251,6 +266,7 @@ class McpDiscovery {
             }
         }
         this._clients.clear();
+        this._targetMap.clear();
     }
     /**
      * Disconnect a single server and purge its cached tools.
@@ -265,6 +281,9 @@ class McpDiscovery {
         }
         catch { /* ignore */ }
         this._clients.delete(serverName);
+        for (const [target, route] of this._targetMap) {
+            if (route.serverName === serverName) this._targetMap.delete(target);
+        }
         // Purge tools from this server
         this._registry.purgeBySource(`mcp:${serverName}`);
         this._router.buildIndex();
@@ -279,6 +298,17 @@ class McpDiscovery {
         this._clients.delete(serverName);
         return true;
     }
+    /** @internal Promise timeout used for connect, listTools, and callTool. */
+    async _withTimeout(promise, message) {
+        let timer;
+        try {
+            return await Promise.race([promise, new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(message)), this._timeout);
+            })]);
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
     /** @internal Connect to a single MCP server and list its tools. */
     async _discoverServer(config) {
         const t0 = Date.now();
@@ -286,12 +316,10 @@ class McpDiscovery {
             server: config.name, status: 'failed', toolCount: 0, tools: [], elapsed: 0,
         };
         let transport = null;
-        let timeoutId = null;
+        let client = null;
         try {
-            const { client, transport: t, timer } = await this._connectServer(config);
-            transport = t;
-            timeoutId = timer;
-            const toolsResult = await client.listTools();
+            ({ client, transport } = await this._connectServer(config));
+            const toolsResult = await this._withTimeout(client.listTools(), `Tool listing timeout (${this._timeout}ms)`);
             const tools = toolsResult.tools || [];
             if (tools.length === 0) {
                 result.status = 'success';
@@ -301,21 +329,17 @@ class McpDiscovery {
             }
             result.toolCount = this._indexTools(config.name, tools);
             this._clients.set(config.name, client);
+            client = null;
             result.status = 'success';
             result.tools = tools.map(t => t.name);
             result.elapsed = Date.now() - t0;
             console.error(`[QLN] Discovery: ${config.name} → ${result.toolCount} tools (${result.elapsed}ms)`);
         }
         catch (err) {
-            if (timeoutId)
-                clearTimeout(timeoutId);
-            try {
-                if (transport)
-                    await transport.close();
-            }
-            catch { /* ignore */ }
+            try { if (client) await client.close(); } catch { /* ignore */ }
+            try { if (transport) await transport.close(); } catch { /* ignore */ }
             const msg = err instanceof Error ? err.message : String(err);
-            result.status = msg.includes('timeout') ? 'timeout' : 'failed';
+            result.status = msg.toLowerCase().includes('timeout') ? 'timeout' : 'failed';
             result.error = msg;
             result.elapsed = Date.now() - t0;
             console.error(`[QLN] Discovery: ${config.name} failed — ${msg}`);
@@ -342,21 +366,23 @@ class McpDiscovery {
             });
         }
         const client = new index_js_1.Client({ name: `qln-discovery-${config.name}`, version: '1.0.0' }, { capabilities: {} });
-        let timeoutId = null;
-        const connectPromise = client.connect(transport);
-        const timeoutPromise = new Promise((_, reject) => {
-            timeoutId = setTimeout(() => reject(new Error(`Connection timeout (${this._timeout}ms)`)), this._timeout);
-        });
-        await Promise.race([connectPromise, timeoutPromise]);
-        if (timeoutId)
-            clearTimeout(timeoutId);
-        return { client, transport, timer: timeoutId };
+        try {
+            await this._withTimeout(client.connect(transport), `Connection timeout (${this._timeout}ms)`);
+            return { client, transport };
+        } catch (err) {
+            try { await client.close(); } catch { /* ignore */ }
+            try { await transport.close(); } catch { /* ignore */ }
+            throw err;
+        }
     }
     /** @internal Purge old entries + register discovered tools. */
     _indexTools(serverName, tools) {
         // 保留缓存语义：重发现时只删掉“已不存在”的旧工具，仍存在的工具保留向量/中文说明由 register 合并；
         // 关门服务器不会走到这里（discoverAll 只连开门服务器），开门重连时旧缓存先保留再刷新，避免闪断丢说明。
         const existing = new Set(this._registry.getAll().filter(t => t.source === `mcp:${serverName}`).map(t => t.name));
+        for (const [target, route] of this._targetMap) {
+            if (route.serverName === serverName) this._targetMap.delete(target);
+        }
         const incomingNames = new Set(tools.map(tool => `mcp__${serverName}__${tool.name}`));
         for (const name of existing) {
             if (!incomingNames.has(name))
@@ -372,6 +398,9 @@ class McpDiscovery {
             tags: [`mcp`, serverName, tool.name],
             boostKeywords: this._generateBoostKeywords(tool.name, tool.description || ''),
         }));
+        for (const tool of tools) {
+            this._targetMap.set(`mcp__${serverName}__${tool.name}`, { serverName, mcpTool: tool.name });
+        }
         return this._registry.registerBatch(rawTools);
     }
     /**

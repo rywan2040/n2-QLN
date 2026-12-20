@@ -16,12 +16,28 @@ function resolveHermesConfigPath() {
         const p = path_1.join(process.env.HERMES_HOME, "config.yaml");
         if (fs_1.existsSync(p)) return p;
     }
-    const home = process.env.USERPROFILE || process.env.HOME || '';
-    const candidates = home ? [
-        path_1.join(home, "AppData", "Local", "hermes", "config.yaml"),
-    ] : [];
-    if (process.env.HERMES_PROFILES_DIR) {
-        candidates.unshift(path_1.join(process.env.HERMES_PROFILES_DIR, "config.yaml"));
+    // Fallback discovery only: never hardcode a machine's profile path in published
+    // code. HERMES_HOME / HERMES_PROFILES_DIR cover the normal cases; this sweep
+    // finds a config.yaml under the usual per-user Hermes roots.
+    const os_1 = require("os");
+    const home = os_1.homedir();
+    const roots = [
+        process.env.HERMES_PROFILES_DIR,
+        process.env.HERMES_HOME,
+        path_1.join(home, "AppData", "Local", "hermes"),
+        path_1.join(home, ".hermes"),
+        path_1.join(home, ".local", "share", "hermes"),
+    ].filter(Boolean);
+    const candidates = [];
+    for (const root of roots) {
+        candidates.push(path_1.join(root, "config.yaml"));
+        const profilesDir = path_1.join(root, "profiles");
+        try {
+            for (const entry of fs_1.readdirSync(profilesDir, { withFileTypes: true })) {
+                if (entry.isDirectory()) candidates.push(path_1.join(profilesDir, entry.name, "config.yaml"));
+            }
+        }
+        catch { }
     }
     for (const c of candidates) if (fs_1.existsSync(c)) return c;
     return null;

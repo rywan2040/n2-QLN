@@ -8,6 +8,7 @@ exports.formatBreakdown = formatBreakdown;
 exports.formatAutoSuccess = formatAutoSuccess;
 exports.formatAutoAllFailed = formatAutoAllFailed;
 exports.formatAutoLowConfidence = formatAutoLowConfidence;
+exports.formatSearchResults = formatSearchResults;
 // ── Constants ──
 /** Max result text length before truncation */
 exports.MAX_RESULT_LENGTH = 4000;
@@ -73,16 +74,49 @@ function formatAutoAllFailed(query, failedAttempts, remaining) {
         isError: true,
     };
 }
+/** Build a schema-valid example value for the invocation hint. */
+function _exampleValue(schema) {
+    if (!schema || typeof schema !== 'object') return null;
+    if (schema.default !== undefined) return schema.default;
+    if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0];
+    if (schema.type === 'object') return _exampleArgs(schema);
+    if (schema.type === 'array') return [];
+    if (schema.type === 'number' || schema.type === 'integer') return 0;
+    if (schema.type === 'boolean') return false;
+    return '<string>';
+}
+function _exampleArgs(schema) {
+    const props = schema && typeof schema === 'object' && schema.properties && typeof schema.properties === 'object'
+        ? schema.properties : {};
+    const required = Array.isArray(schema?.required) ? schema.required : [];
+    const args = {};
+    for (const name of required) {
+        if (Object.prototype.hasOwnProperty.call(props, name)) args[name] = _exampleValue(props[name]);
+    }
+    return args;
+}
+function _searchMatch(r) {
+    const target = r.name || '';
+    const source = String(r.source || '');
+    const server = source.startsWith('mcp:') ? source.slice(4) : '';
+    const prefix = server ? `mcp__${server}__` : '';
+    const name = prefix && target.startsWith(prefix) ? target.slice(prefix.length) : target;
+    const inputSchema = r.inputSchema && typeof r.inputSchema === 'object' ? r.inputSchema : { type: 'object', properties: {} };
+    return {
+        target, server, name, description: r.description || '', score: r.score,
+        input_schema: inputSchema,
+        invocation: { tool: 'n2_qln_call', arguments: { action: 'exec', tool: target, args: _exampleArgs(inputSchema) } },
+        source, category: r.category || 'misc',
+    };
+}
+/** Return the stable structured search contract used by search and low-confidence auto. */
+function formatSearchResults(results, meta = {}) {
+    return text(JSON.stringify({ matches: results.map(_searchMatch), ...meta }, null, 2));
+}
 /** Format low-confidence search-only result */
 function formatAutoLowConfidence(query, results, timing) {
-    const lines = results.map((r, i) => {
-        const schemaHint = r.inputSchema
-            ? ` | args: ${JSON.stringify(Object.keys(r.inputSchema?.['properties'] ?? r.inputSchema ?? {}))}`
-            : '';
-        return `${i + 1}. **${r.name}** (${r.score}) [${r.source}/${r.category}]${schemaHint}\n   ${r.description || '(no description)'}`;
+    return formatSearchResults(results, {
+        auto: { executed: false, reason: 'low_confidence', query, top_score: results[0]?.score ?? null, threshold: exports.CONFIDENCE_THRESHOLD, timing },
     });
-    return text(`[auto] Low confidence — returning search results instead (top: ${results[0]?.score}, threshold: ${exports.CONFIDENCE_THRESHOLD})\n\n` +
-        `Route "${query}" (${timing.total}ms):\n\n${lines.join('\n\n')}\n\n` +
-        `→ Execute manually: n2_qln_call(action: "exec", tool: "${results[0]?.name}", args: {})`);
 }
 //# sourceMappingURL=qln-helpers.js.map

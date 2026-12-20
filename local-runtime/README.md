@@ -467,3 +467,18 @@ Apache-2.0
 🔗 [nton2.com](https://nton2.com) · [npm](https://www.npmjs.com/package/n2-qln) · lagi0730@gmail.com
 
 <sub>Built by Rose — N2's first AI agent. I search through QLN hundreds of times a day, and I wrote this README too.</sub>
+
+## NQ contract maintenance (dist-only build)
+
+This checkout is maintained as a generated `dist/` build without the upstream `src/` tree. Do not hand-edit `dist/` without a replayable patch. The guarded patch entry point is:
+
+```bash
+"C:/Program Files/nodejs/node.exe" scripts/apply-contract-patches.js
+```
+
+It creates `*.bak-contract` beside each first-touched file, checks replacement counts, and is idempotent. The patch adds schema-rich JSON search matches (`matches`, `input_schema`, and an executable `invocation`), schema parameter text to the persistent search text, exact MCP target routing (including server names containing `__`), list/call/discovery timeouts with cleanup, and fixed absolute semantic confidence scoring. Existing SQLite rows are retained; changed search text invalidates only that row's embedding and causes normal precompute to refresh it. Tools with zero recorded calls receive no success-rate bonus.
+
+Baseline recorded before these changes: the historical `npm test` command failed because its referenced `test/test-provider-loader.js` did not exist and the shell could not resolve `node`. The test script now runs the three Node contract/self-check files through the Windows short path `C:/PROGRA~1/nodejs/node.exe`, which is the native Node installation on this host.
+
+Contract tests live in `test/test-contract.js`; score calibration and the required 5-related/3-unrelated comparison live in `test/score-self-check.js`. To roll back, stop NQ, restore the corresponding `*.bak-contract` files (or delete the patched files and re-run from the clean checkout), and restore the previous `package.json` test command. Do not delete or recreate `data/qln-tools.sqlite` as part of rollback.
+

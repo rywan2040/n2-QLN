@@ -16,7 +16,7 @@
         "build": "tsc",
         "start": "node dist/index.js",
         "dev": "tsc --watch",
-        "test": "node test/test-provider-loader.js"
+        "test": "C:/PROGRA~1/nodejs/node.exe --test test/test-contract.js test/score-self-check.js test/schema-migration.js"
     },
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.25.2",

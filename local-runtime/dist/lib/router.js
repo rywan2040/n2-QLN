@@ -9,7 +9,8 @@ const schema_1 = require("./schema");
  *
  * Score formula:
  *   final = (trigger×3.0 + bm25_keyword×1.0 + semantic×2.0
- *         + log2(usageCount+1)×0.5 + successRate×1.0) × sourceWeight
+ *         + log2(usageCount+1)×0.25 + observedSuccessRate×0.5) × sourceWeight
+ * Semantic is an absolute cosine mapping, never a per-query min-max stretch.
  */
 class Router {
     _registry;
@@ -157,7 +158,7 @@ class Router {
     _tokenize(query) {
         return (0, schema_1.tokenizeMixed)(query);
     }
-    /** Stage 3: Semantic vector search. Weight: 2.0（归一化后参与融合，避免中文查询全员并列） */
+    /** Stage 3: Semantic vector search. Weight: 2.0 (fixed absolute cosine mapping). */
     async _stage3SemanticSearch(query, scores) {
         if (!this._embedding || !this._vectorIndex)
             return;
@@ -178,12 +179,16 @@ class Router {
                 .slice(0, 20);
             if (semanticResults.length === 0)
                 return;
-            const raws = semanticResults.map(r => r.score);
-            const mn = Math.min(...raws), mx = Math.max(...raws);
-            const span = mx - mn;
+            // Cosine scores are comparable across queries. A fixed floor removes
+            // weak semantic noise; per-query min-max would make the top result 2.0
+            // even for unrelated queries.
+            const semanticFloor = 0.2;
             for (const r of semanticResults) {
-                const norm = span > 1e-9 ? (r.score - mn) / span : 0.5;
-                this._getOrCreate(scores, r.name).stage3 = norm * 2.0;
+                const cosine = Number(r.score);
+                const norm = Number.isFinite(cosine)
+                    ? Math.max(0, Math.min(1, (cosine - semanticFloor) / (1 - semanticFloor)))
+                    : 0;
+                if (norm > 0) this._getOrCreate(scores, r.name).stage3 = norm * 2.0;
             }
         }
         catch { /* graceful degradation */ }
@@ -203,8 +208,10 @@ class Router {
                 ? (Date.now() - new Date(tool.lastUsedAt).getTime()) / 86400000
                 : 0;
             const recencyFactor = tool.lastUsedAt ? Math.exp(-daysSinceUse / 30) : 1.0;
-            const usageBonus = Math.log2((tool.usageCount || 0) + 1) * 0.5 * recencyFactor;
-            const successBonus = (tool.successRate ?? 1.0) * 1.0;
+            const usageBonus = Math.log2((tool.usageCount || 0) + 1) * 0.25 * recencyFactor;
+            // No calls means no success prior. Only observed calls contribute.
+            const successBonus = (tool.usageCount || 0) > 0
+                ? Math.max(0, Math.min(1, tool.successRate ?? 0)) * 0.5 : 0;
             const rawScore = (s.stage1 || 0) + (s.stage2 || 0) + (s.stage3 || 0)
                 + usageBonus + successBonus;
             // Apply source weight multiplier (default: 1.0)

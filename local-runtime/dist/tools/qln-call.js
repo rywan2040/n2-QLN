@@ -96,7 +96,8 @@ function _handleStats(router, registry, executor, discovery) {
 async function _handleAuto(router, executor, registry, discovery, { query, args, topK }) {
     if (!query)
         return (0, qln_helpers_1.error)('Missing required param: query');
-    const k = Math.min(topK || 5, 20);
+    const requestedTopK = Number.isFinite(topK) ? Math.trunc(topK) : 5;
+    const k = Math.min(Math.max(requestedTopK, 1), 20);
     const { results, timing } = await router.route(query, { topK: k });
     if (results.length === 0) {
         const stats = registry.stats();
@@ -135,7 +136,8 @@ async function _handleSearch(router, registry, { query, topK }) {
     if (!query)
         return (0, qln_helpers_1.error)('Missing required param: query');
     try {
-        const k = Math.min(topK || 5, 20);
+        const requestedTopK = Number.isFinite(topK) ? Math.trunc(topK) : 5;
+        const k = Math.min(Math.max(requestedTopK, 1), 20);
         const { results, timing } = await router.route(query, { topK: k });
         if (results.length === 0) {
             const stats = registry.stats();
@@ -146,16 +148,10 @@ async function _handleSearch(router, registry, { query, topK }) {
                 `Available categories [${stats.total} tools]: ${categories || 'none'}\n` +
                 `→ Try a different keyword, or check available categories above.`);
         }
-        const lines = results.map((r, i) => {
-            const schemaHint = r.inputSchema
-                ? ` | args: ${JSON.stringify(Object.keys(r.inputSchema?.['properties'] ?? r.inputSchema ?? {}))}`
-                : '';
-            return `${i + 1}. **${r.name}** (${r.score}) [${r.source}/${r.category}]${schemaHint}\n   ${r.description || '(no description)'}`;
+        return (0, qln_helpers_1.formatSearchResults)(results, {
+            query, timing,
+            stages: `T${timing.stage1}+K${timing.stage2}+S${timing.stage3}ms`,
         });
-        const top = results[0];
-        const hint = `\n→ Execute: n2_qln_call(action: "exec", tool: "${top.name}", args: {})`;
-        return (0, qln_helpers_1.text)(`Route "${query}" (${timing.total}ms, stages: T${timing.stage1}+K${timing.stage2}+S${timing.stage3}ms):\n\n` +
-            `${lines.join('\n\n')}${hint}`);
     }
     catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -174,22 +170,21 @@ async function _execOne(executor, discovery, registry, toolName, args) {
         }
     }
     if (toolName.startsWith('mcp__') && discovery) {
-        const parts = toolName.split('__');
-        const serverName = parts[1];
-        const mcpTool = parts.slice(2).join('__');
-        // 门：关了就不调，并明确告诉用户门没开（缓存还在，enable 即可恢复）
+        const route = typeof discovery.resolveTarget === 'function' ? discovery.resolveTarget(toolName) : null;
+        if (!route) {
+            const e = new Error(`Unknown MCP tool target: "${toolName}" (target is not in the discovered registry)`);
+            e.__qlnConfigError = true;
+            throw e;
+        }
+        const serverName = route.serverName;
         if (typeof discovery.isGateOpen === 'function' && !discovery.isGateOpen(serverName)) {
             const e = new Error(`MCP 门未打开: "${serverName}" 已关门（工具缓存已保留不删除）。用 n2_qln_call(action:"enable", name:"${serverName}") 开门后重试。`);
             e.__qlnConfigError = true;
             throw e;
         }
-        const client = discovery.getClient(serverName);
-        if (!client) {
-            const e = new Error(`MCP server "${serverName}" not connected. Re-run discover for: ${serverName}`);
-            e.__qlnConfigError = true;
-            throw e;
-        }
-        const res = await client.callTool({ name: mcpTool, arguments: args || {} });
+        const res = typeof discovery.callToolTarget === 'function'
+            ? await discovery.callToolTarget(toolName, args || {})
+            : await discovery.getClient(serverName).callTool({ name: route.mcpTool, arguments: args || {} });
         const text = (res.content || []).map(c => (c.text || '')).join('\n');
         return { result: text, source: `mcp:${serverName}`, elapsed: 0, isError: !!res.isError };
     }
