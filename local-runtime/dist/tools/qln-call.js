@@ -32,7 +32,7 @@ function _buildSchema(z) {
  * Register the unified n2_qln_call MCP tool.
  */
 function registerQlnCall(server, z, router, executor, registry, discovery) {
-    const DESCRIPTION = 'Query Layer Network — unified tool dispatcher. Search 1000+ tools, execute them, or manage the index. Actions: search, exec, auto (search+exec), stats, create, update, delete, inject, discover (scan MCP servers).';
+    const DESCRIPTION = 'Query Layer Network — unified dispatcher over the MCP tools this profile has indexed (the MCP servers configured in Hermes; see action "stats" for the live count and sources). Search them by keyword, execute one, or manage the index. Actions: search, exec, auto (search+exec in one round trip), stats, servers/enable/disable (per MCP), tools/tool_enable/tool_disable (per tool), create, update, delete, inject, discover.';
     server.tool('n2_qln_call', DESCRIPTION, _buildSchema(z), async (rawParams) => {
         const params = rawParams;
         try {
